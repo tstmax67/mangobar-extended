@@ -348,6 +348,7 @@ Both take `#hex`, `@variables`, or each other, e.g.
 | `#panel-password` | `:focus` | same as `#panel-search` |
 | `#panel-password-eye` | `:hover` | `color`, `font-size`, `font-weight`, `border-*`, `background`, `background-color` |
 | `#panel-copy`, `#panel-disconnect` | `:hover` | same as `#panel-password-eye` |
+| `#panel-tag`, `#panel-layout` (layout panel boxes) | `.active`, `:hover` | `border-*`, `background`, `background-color`, `color`, `font-size`, `font-weight` |
 | `#panel-header` | | `color`, `font-size`, `font-weight` |
 | `#panel-subheader` | | `color`, `font-size`, `font-weight` |
 | `#panel-status` | | `color`, `font-size`, `font-weight` |

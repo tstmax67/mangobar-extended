@@ -19,6 +19,20 @@ Shows the current layout symbol from mangowm IPC.
 | --- | --- | --- | --- |
 | `format` | string | `{}` | Format; `{}` is replaced with the layout symbol |
 
+## Layout panel
+
+`"on-click": "@panel:layout"` opens a panel to pick the layout. Click a tag to
+switch to it; the panel stays open. It uses the
+`#panel`, `#panel-header`, `#panel-subheader`, `#panel-tag` (tag boxes) and
+`#panel-layout` (layout boxes) style rules. The boxes take `.active` and
+`:hover`; `.active` wins where both set the same property.
+
+```css
+#panel-tag, #panel-layout { border-radius: 8px; }
+#panel-tag:hover, #panel-layout:hover { background: #393552; }
+#panel-layout.active { background: #8b5cf6; color: #ffffff; }
+```
+
 ## Styling
 
 ```css

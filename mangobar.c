@@ -110,7 +110,7 @@
 
 #include "bar/tooltip.inc.c" // tooltips
 
-#include "bar/panel.inc.c" // @panel:wifi
+#include "bar/panel.inc.c" // @panel:wifi, @panel:layout
 
 #include "bar/input.inc.c" // pointer and touch
 

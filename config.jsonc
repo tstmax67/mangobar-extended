@@ -63,7 +63,8 @@
         "on-click-right": "toggle"
     },
     "layout": {
-        "format": "{}"
+        "format": "{}",
+        "on-click": "@panel:layout"
     },
     "window": {
         "format": "{}",

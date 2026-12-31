@@ -172,6 +172,9 @@ menuitem:hover {
 #panel-tab.active {
   background-color: #4c2794;
 }
+#panel-tag.active, #panel-layout.active {
+  background-color: #4c2794;
+}
 #panel-toggle {
   background-color: #4c2794;
 }

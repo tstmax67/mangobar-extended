@@ -5,6 +5,8 @@ static Bar *find_bar(const char *name) {
   return NULL;
 }
 
+static void panel_layout_changed(Bar *bar);
+
 static void update_bar_json(Bar *bar, cJSON *json) {
   cJSON *item;
   IPC_LOG("[ipc] update %s start\n", bar->name);
@@ -12,7 +14,8 @@ static void update_bar_json(Bar *bar, cJSON *json) {
     bar->hideclients = item->valueint;
   if ((item = cJSON_GetObjectItem(json, "active")))
     bar->sel = cJSON_IsTrue(item);
-  if ((item = cJSON_GetObjectItem(json, "layout_symbol")))
+  if ((item = cJSON_GetObjectItem(json, "layout_symbol")) &&
+      strcmp(bar->layout, item->valuestring))
     snprintf(bar->layout, sizeof(bar->layout), "%s", item->valuestring);
   if ((item = cJSON_GetObjectItem(json, "tag_num")) && cJSON_IsNumber(item)) {
     int n = item->valueint;
@@ -43,6 +46,9 @@ static void update_bar_json(Bar *bar, cJSON *json) {
       int idx = cJSON_GetObjectItem(tobj, "index")->valueint - 1;
       if (idx < 0 || idx >= bar->tag_count)
         continue;
+      cJSON *tl = cJSON_GetObjectItem(tobj, "layout");
+      if (cJSON_IsString(tl))
+        snprintf(bar->tag_layout[idx], sizeof(bar->tag_layout[idx]), "%s", tl->valuestring);
       if (cJSON_IsTrue(cJSON_GetObjectItem(tobj, "is_active")))
         bar->mtags |= 1 << idx;
       if (cJSON_IsTrue(cJSON_GetObjectItem(tobj, "is_urgent")))
@@ -51,6 +57,8 @@ static void update_bar_json(Bar *bar, cJSON *json) {
         bar->ctags |= 1 << idx;
     }
   }
+
+  panel_layout_changed(bar); // tags and layouts in an open panel
 
   // Parse active_tags into atags and overview_mode
   bar->atags = 0;

@@ -1,4 +1,4 @@
-// ---------- Panels (@panel:wifi) ----------
+// ---------- Panels (@panel:wifi, @panel:layout) ----------
 // Data comes from nmcli (NetworkManager) through non-blocking pipes:
 // `nmcli monitor` says when to re-read the state, and scans run on their own
 // so that they never hold a state update back.
@@ -49,7 +49,7 @@
 
 enum { JOB_NONE, JOB_CONNECT, JOB_DROP };
 enum { HIT_NONE, HIT_TAB, HIT_SEARCH = 4, HIT_REFRESH, HIT_TOGGLE, HIT_PW, HIT_EYE, HIT_CANCEL,
-       HIT_CONNECT, HIT_DROP, HIT_ACTIVE = 20, HIT_DISCONNECT = 30, HIT_FORGET = 40, HIT_QR = 50, HIT_INFO = 60, HIT_SECRET = 70, HIT_AP = 100, HIT_JOIN = 200, HIT_VPN = 300, HIT_BT_POWER = 400, HIT_BT, HIT_IP = 500, HIT_ROW = 1000 }; // HIT_ROW: hover only
+       HIT_CONNECT, HIT_DROP, HIT_ACTIVE = 20, HIT_DISCONNECT = 30, HIT_FORGET = 40, HIT_QR = 50, HIT_INFO = 60, HIT_SECRET = 70, HIT_AP = 100, HIT_JOIN = 200, HIT_VPN = 300, HIT_BT_POWER = 400, HIT_BT, HIT_IP = 500, HIT_LAYOUT = 600, HIT_TAG = 650, HIT_ROW = 1000 }; // HIT_ROW: hover only
 
 typedef struct {
   char ssid[96], security[48], bssid[24], rate[24], freq[24], chan[8];
@@ -71,6 +71,7 @@ typedef struct {
 
 static struct {
   bool open, configured, radio, loaded;
+  bool layouts; // @panel:layout instead of @panel:wifi
   bool autoscan; // just opened: scan if the first list has nothing to offer
   struct wl_surface *surf, *grab;
   struct zwlr_layer_surface_v1 *layer, *grab_layer;
@@ -2193,6 +2194,143 @@ static int panel_body(cairo_t *cr, int top) {
   return y - top + 10;
 }
 
+// ----- layout switcher (@panel:layout) -----
+#include "layout_icons.inc.c"
+static const struct { const char *symbol, *cmd, *name; } panel_layouts[] = {
+    {"T", "tile", "Tile"},                {"RT", "right_tile", "Right Tile"},
+    {"CT", "center_tile", "Center Tile"}, {"VT", "vertical_tile", "Vertical Tile"},
+    {"S", "scroller", "Scroller"},        {"VS", "vertical_scroller", "Vertical Scroller"},
+    {"G", "grid", "Grid"},                {"VG", "vertical_grid", "Vertical Grid"},
+    {"K", "deck", "Deck"},                {"VK", "vertical_deck", "Vertical Deck"},
+    {"F", "fair", "Fair"},                {"VF", "vertical_fair", "Vertical Fair"},
+    {"M", "monocle", "Monocle"},          {"DW", "dwindle", "Dwindle"},
+};
+#define PANEL_LAYOUT_H 44
+#define PANEL_LAYOUT_ROWS ((int)(LENGTH(panel_layouts) + 1) / 2)
+#define PANEL_TAG_COLS 9
+#define PANEL_TAG_H 44
+#define PANEL_TAG_TOP 75 // header and the "TAGS" line
+
+static Bar *panel_bar(void) {
+  Bar *b;
+  wl_list_for_each(b, &bar_list, link) if (b->wl_output == panel.output) return b;
+  return NULL;
+}
+
+static int panel_tag_count(const Bar *b) {
+  int n = b ? b->tag_count : 0;
+  return n < 1 ? 1 : n > MANGOBAR_MAX_TAGS ? MANGOBAR_MAX_TAGS : n;
+}
+
+// Top of the layout grid: below the tag chips and the "Layouts" line
+static int panel_layout_top(void) {
+  int rows = (panel_tag_count(panel_bar()) + PANEL_TAG_COLS - 1) / PANEL_TAG_COLS;
+  return PANEL_TAG_TOP + rows * (PANEL_TAG_H + PANEL_GAP) - PANEL_GAP + 46;
+}
+
+static int panel_layout_full(void) { // pinned part + rows + 10 below
+  return panel_layout_top() +
+         PANEL_LAYOUT_ROWS * (PANEL_LAYOUT_H + PANEL_GAP) - PANEL_GAP + 10;
+}
+
+static void panel_layout_icon(cairo_t *cr, int i, double x, double y,
+                              uint32_t color, const Style *st) {
+  const short *p = panel_layout_icons[i];
+  double s = 22.0 / PANEL_ICON_EM;
+  cairo_save(cr);
+  cairo_translate(cr, x, y);
+  cairo_scale(cr, s, -s); // font coordinates point up
+  cairo_translate(cr, -p[0], -p[1]);
+  cairo_new_path(cr);
+  for (p += 2; *p >= 0;) {
+    int op = *p++;
+    if (op == 0)
+      cairo_move_to(cr, p[0], p[1]), p += 2;
+    else if (op == 1)
+      cairo_line_to(cr, p[0], p[1]), p += 2;
+    else if (op == 2)
+      cairo_curve_to(cr, p[0], p[1], p[2], p[3], p[4], p[5]), p += 6;
+    else
+      cairo_close_path(cr);
+  }
+  if (st->color_set)
+    panel_rgba(cr, st->color, 1);
+  else
+    panel_rgb(cr, color);
+  cairo_fill(cr);
+  cairo_restore(cr);
+}
+
+// A tag chip or layout tile: `id` is "panel-tag" or "panel-layout", with
+// :hover and .active (which wins). Returns the style for the box's contents.
+static Style panel_layout_box(cairo_t *cr, const char *id, int x, int y, int w,
+                              int h, bool on, bool hov) {
+  Style st = panel_css(id);
+  if (hov)
+    panel_css_state(&st, id, "hover");
+  if (on)
+    panel_css_state(&st, id, "active");
+  panel_css_box(cr, &st, x, y, w, h, on ? 0x8b5cf6 : hov ? 0x393552 : 0x2a273f,
+                on ? -1 : 0x56526e);
+  return st;
+}
+
+// Same boxes, colors and #panel-* rules as the Wi-Fi panel
+static void panel_layout_body(cairo_t *cr) {
+  Bar *b = panel_bar();
+  int n = panel_tag_count(b);
+  Style head = panel_css("panel-header");
+  panel_css_text(cr, &head, "Switch Layout", 12, 26, 14, 0xe0def4, 1, 0, true, 0);
+  panel_subheader(cr, "TAGS", PANEL_TAG_TOP - 14);
+
+  int cols = n < PANEL_TAG_COLS ? n : PANEL_TAG_COLS;
+  int tw = (PANEL_W - 20 - (cols - 1) * 4) / cols;
+  for (int t = 0; t < n; t++) {
+    int x = 10 + (t % cols) * (tw + 4);
+    int y = PANEL_TAG_TOP + (t / cols) * (PANEL_TAG_H + PANEL_GAP);
+    bool on = b && (b->mtags & (1u << t)); // viewed
+    Style st = panel_layout_box(cr, "panel-tag", x, y, tw, PANEL_TAG_H, on,
+                                panel.hover == HIT_TAG + t);
+    char num[8];
+    snprintf(num, sizeof(num), "%d", t + 1);
+    panel_text_styled(cr, num, x + tw / 2, y + 15, 13, on ? 0xffffff : 0xe0def4,
+                      2, true, false, 0, &st);
+    Style small = st; // the symbol stays in proportion to the number
+    small.font_size = st.font_size * 9 / 13;
+    char sym[sizeof(b->tag_layout[0]) + 2] = "";
+    if (b && b->tag_layout[t][0]) // the layout this tag uses now
+      snprintf(sym, sizeof(sym), "[%s]", b->tag_layout[t]);
+    if (sym[0])
+      panel_text_styled(cr, sym, x + tw / 2, y + 31, 9, on ? 0xffffff : 0x908caa,
+                        2, false, false, tw - 4, &small);
+    panel_hit_add(x, y, tw, PANEL_TAG_H, HIT_TAG + t);
+  }
+
+  int top = panel_layout_top();
+  panel_subheader(cr, "LAYOUTS", top - 16);
+  int w = (PANEL_W - 20 - PANEL_GAP) / 2;
+  cairo_save(cr);
+  cairo_rectangle(cr, 0, top, PANEL_W, panel.view_h - top);
+  cairo_clip(cr);
+  for (int i = 0; i < (int)LENGTH(panel_layouts); i++) {
+    int x = 10 + (i % 2) * (w + PANEL_GAP);
+    int y = top + (i / 2) * (PANEL_LAYOUT_H + PANEL_GAP) - panel.scroll;
+    bool on = b && !strcmp(b->layout, panel_layouts[i].symbol);
+    Style st = panel_layout_box(cr, "panel-layout", x, y, w, PANEL_LAYOUT_H, on,
+                                panel.hover == HIT_LAYOUT + i);
+    panel_layout_icon(cr, i, x + 24, y + PANEL_LAYOUT_H / 2,
+                      on ? 0xffffff : 0x908caa, &st);
+    panel_text_styled(cr, panel_layouts[i].name, x + 44, y + PANEL_LAYOUT_H / 2, 12,
+                      on ? 0xffffff : 0xe0def4, 0, on, false, w - 50, &st);
+    int cut = y < top ? top : y; // not under the pinned part
+    if (y + PANEL_LAYOUT_H > cut)
+      panel_hit_add(x, cut, w, y + PANEL_LAYOUT_H - cut, HIT_LAYOUT + i);
+  }
+  cairo_restore(cr);
+  int over = panel_layout_full() - panel.view_h;
+  panel.max_scroll = over > 0 ? over : 0;
+}
+
 static void panel_paint(cairo_t *cr, int h) {
   panel.nhit = 0;
   cairo_save(cr);
@@ -2212,6 +2350,15 @@ static void panel_paint(cairo_t *cr, int h) {
   int view = panel.view_h;
   cairo_rectangle(cr, 0, 0, PANEL_W, view);
   cairo_clip(cr);
+
+  if (panel.layouts) {
+    panel.hit_dy = 0;
+    panel_layout_body(cr);
+    cairo_restore(cr);
+    panel_css_box(cr, &edge, 0, 0, panel.w, h, -1, 0x44415a);
+    cairo_restore(cr);
+    return;
+  }
 
   // #panel-tab margin / padding; base rule only, so states never move the layout
   Style ts = panel_css("panel-tab");
@@ -2328,6 +2475,11 @@ static void panel_draw(void) {
   wl_surface_commit(panel.surf);
 }
 
+static void panel_layout_changed(Bar *bar) {
+  if (panel.open && panel.layouts && panel.output == bar->wl_output)
+    panel_draw();
+}
+
 // ----- window -----
 static void panel_close(void) {
   if (!panel.open)
@@ -2429,6 +2581,8 @@ static void panel_kb_key(void *d, struct wl_keyboard *kb, uint32_t serial,
   char *buf = to_pw ? panel.pw : panel.search;
   size_t cap = to_pw ? sizeof(panel.pw) : sizeof(panel.search), len = strlen(buf);
   char u[8] = "";
+  if (panel.layouts && sym != XKB_KEY_Escape)
+    return;
   if (sym == XKB_KEY_Escape) {
     if (!p) {
       panel_close();
@@ -2477,13 +2631,15 @@ static void panel_toggle(Bar *bar, const char *name) {
     panel_close();
     return;
   }
-  if (strcmp(name, "wifi") != 0) {
+  bool layouts = !strcmp(name, "layout");
+  if (!layouts && strcmp(name, "wifi") != 0) {
     fprintf(stderr, "mangobar: unknown panel '%s'\n", name);
     return;
   }
   menu_close();
   tooltip_hide();
   panel.open = true;
+  panel.layouts = layouts;
   panel.fd = panel.cfd = panel.mfd = panel.qfd = panel.pwfd = panel.vfd = -1;
   panel.radio = !wifi_known || wifi_on;
   panel.autoscan = true;
@@ -2522,6 +2678,12 @@ static void panel_toggle(Bar *bar, const char *name) {
   if (panel.max_h < PANEL_TOP + 60)
     panel.max_h = PANEL_TOP + 60;
   panel.height = panel.max_h;
+  if (layouts) { // only as tall as its content
+    int full = panel_layout_full() + panel.pad_t - 10 + panel.pad_b - 10 +
+               (panel.pad_b_set ? 10 : 0);
+    if (full < panel.height)
+      panel.height = full;
+  }
   panel.view_h = panel.height - (panel.pad_t - 10) - (panel.pad_b - 10) -
                  (panel.pad_b_set ? 10 : 0);
 
@@ -2554,6 +2716,8 @@ static void panel_toggle(Bar *bar, const char *name) {
     panel.keyboard = wl_seat_get_keyboard(seat);
     wl_keyboard_add_listener(panel.keyboard, &panel_kb_listener, NULL);
   }
+  if (layouts)
+    return; // nothing to fetch
   panel.mfd = panel_pipe("exec nmcli monitor 2>/dev/null", NULL, &panel.mpid);
   panel_fetch(); // NetworkManager's cached list first
 }
@@ -2606,6 +2770,22 @@ static void panel_click(uint32_t button) {
     return;
   int id = panel_hit_at(panel.px, panel.py);
   panel.search_focus = false;
+  if (panel.layouts) {
+    int i = id - HIT_LAYOUT;
+    Bar *b = panel_bar();
+    int t = id - HIT_TAG;
+    bool layout = i >= 0 && i < (int)LENGTH(panel_layouts);
+    bool tag = t >= 0 && t < panel_tag_count(b);
+    if (b && (layout || tag)) { // the panel stays open
+      ipc_send_command("dispatch focusmon,%s\n", b->name);
+      if (layout)
+        ipc_send_command("dispatch setlayout,%s\n", panel_layouts[i].cmd);
+      else if (b->mtags != 1u << t) // viewing the current tag again may jump back
+        ipc_send_command("dispatch view,%d\n", t + 1);
+    }
+    panel_draw();
+    return;
+  }
   if (id >= HIT_ROW + 200)
     id = panel.expanded; // detail rows collapse the card, as before
   if (id >= HIT_ROW) {

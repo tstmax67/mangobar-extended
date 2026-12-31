@@ -120,6 +120,7 @@ typedef struct Bar {
   uint32_t width, height;
   uint32_t stride, bufsize;
   uint32_t mtags, ctags, urg, sel;
+  char tag_layout[MANGOBAR_MAX_TAGS][8]; // layout symbol of each tag
   uint32_t atags;
   char layout[32];
   char title[256];
