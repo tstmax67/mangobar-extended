@@ -422,6 +422,21 @@ static void paint_tray_entry(Bar *bar, const ModuleEntry *e, const EntryGeom *g,
                         (double)tray_body_w, (double)buf_h,
                         module_radius(&g_rt->st_tray, buf_h));
   }
+  // Keep the items inside the #tray box painted above. The icons are drawn
+  // with pixman, so they go on a layer that is composited through the clip.
+  pixman_image_t *layer = NULL;
+  if (bar_bg_cr && tray_body_w > 0 && !tray_boxed())
+    layer = pixman_image_create_bits(
+        PIXMAN_a8r8g8b8, pixman_image_get_width(raster),
+        pixman_image_get_height(raster), NULL, 0);
+  if (layer) {
+    double bw[4];
+    for (int i = 0; i < 4; i++)
+      bw[i] = g_rt->st_tray.border_w[i];
+    cairo_save(bar_bg_cr);
+    clip_inside_box(bar_bg_cr, tray_x1, g_rt->bar_top, tray_body_w, buf_h,
+                    module_radius(&g_rt->st_tray, buf_h), bw);
+  }
   int tpad = tray_group_pad_l();
   int tsize = e->tray_icon_size;
   int cx = (int)tray_x1 + tpad;
@@ -444,7 +459,13 @@ static void paint_tray_entry(Bar *bar, const ModuleEntry *e, const EntryGeom *g,
     }
     int dx = cx + is.margin_l + is.pad_l;
     int dy = g_rt->bar_top + ((int)buf_h - tsize) / 2;
-    draw_tray_icon(raster, tray_item_icon(items[i]), tsize, dx, dy);
+    draw_tray_icon(layer ? layer : raster, tray_item_icon(items[i]), tsize, dx,
+                   dy);
     cx += cw + g_cfg.tray_gap;
+  }
+  if (layer) {
+    paint_layer(bar_bg_cr, layer, g_ras_x, g_ras_y);
+    cairo_restore(bar_bg_cr);
+    pixman_image_unref(layer);
   }
 }

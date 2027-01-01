@@ -153,6 +153,77 @@ static pixman_image_t *render_entry_raster(Bar *bar, const LaidEntry *le,
   return raster;
 }
 
+// The containers around laid[i], outermost first: the #modules-* box, then the
+// #workspaces group. Their begin spacers come earlier in `laid`.
+static int entry_parents(const LaidEntry *laid, int i, int out[2]) {
+  int box = -1, group = -1;
+  for (int j = 0; j < i; j++) {
+    int t = laid[j].e.grp;
+    if (t == 3)
+      box = j;
+    else if (t == 4)
+      box = -1;
+    else if (t == 1)
+      group = j;
+    else if (t == 2)
+      group = -1;
+  }
+  int n = 0;
+  if (box >= 0 && laid[i].e.grp != 4) // end spacers paint nothing
+    out[n++] = box;
+  if (group >= 0 && laid[i].e.grp != 2)
+    out[n++] = group;
+  return n;
+}
+
+// Erase whatever an entry painted outside its containers.
+static void clip_to_parents(pixman_image_t *raster, const LaidEntry *laid,
+                            int i, int scale, int top, uint32_t buf_h) {
+  int parents[2];
+  int n = entry_parents(laid, i, parents);
+  if (!n)
+    return;
+  cairo_surface_t *cs = cairo_image_surface_create_for_data(
+      (unsigned char *)pixman_image_get_data(raster), CAIRO_FORMAT_ARGB32,
+      pixman_image_get_width(raster), pixman_image_get_height(raster),
+      pixman_image_get_stride(raster));
+  cairo_surface_set_device_offset(
+      cs, -(double)(laid[i].g.x0 * (uint32_t)scale), -(double)(top * scale));
+  cairo_t *cr = cairo_create(cs);
+  cairo_scale(cr, scale, scale);
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+  cairo_set_operator(cr, CAIRO_OPERATOR_DEST_IN); // keep only what is inside
+  for (int k = 0; k < n; k++) {
+    const LaidEntry *p = &laid[parents[k]];
+    double bw[4], w = p->g.x2 > p->g.x1 ? p->g.x2 - p->g.x1 : 0;
+    for (int s = 0; s < 4; s++)
+      bw[s] = p->e.st->border_w[s];
+    inner_box_path(cr, p->g.x1, top, w, buf_h, module_radius(p->e.st, buf_h),
+                   bw);
+    cairo_fill(cr);
+  }
+  cairo_destroy(cr);
+  cairo_surface_destroy(cs);
+}
+
+// A cached raster was clipped by its containers: add their shape and position
+// (relative to the entry) to its cache key.
+static void clip_signature(const LaidEntry *laid, int i, char *key,
+                           size_t ksz) {
+  int parents[2];
+  int n = entry_parents(laid, i, parents);
+  for (int k = 0; k < n; k++) {
+    const LaidEntry *p = &laid[parents[k]];
+    size_t o = strlen(key);
+    if (o + 1 >= ksz)
+      return;
+    snprintf(key + o, ksz - o, "|c%d,%d,%d,%d,%d,%d,%d",
+             (int)p->g.x1 - (int)laid[i].g.x0, (int)p->g.x2 - (int)laid[i].g.x0,
+             p->e.st->radius, p->e.st->border_w[0], p->e.st->border_w[1],
+             p->e.st->border_w[2], p->e.st->border_w[3]);
+  }
+}
+
 static void bar_clear_slots(Bar *bar) {
   for (int i = 0; i < bar->slot_n; i++) {
     if (bar->slots[i].raster)
@@ -824,6 +895,7 @@ static void draw_bar(Bar *bar) {
     ns->raster = NULL;
     entry_signature(bar, &le->e, ns->ident, sizeof(ns->ident), ns->key,
                     sizeof(ns->key));
+    clip_signature(laid, i, ns->key, sizeof(ns->key));
     ns->x0 = le->g.x0 * (uint32_t)scale;
     ns->x1 = le->g.paint * (uint32_t)scale;
     ns->y0 = (uint32_t)(top * scale);
@@ -862,6 +934,8 @@ static void draw_bar(Bar *bar) {
     } else {
       if (painted)
         ns->raster = render_entry_raster(bar, le, y, buf_h, scale, top);
+      if (ns->raster)
+        clip_to_parents(ns->raster, laid, i, scale, top, buf_h);
       if (ps) {
         if (ps->x1 > ps->x0)
           dirty_add(&dmg, (int)ps->x0, (int)ps->y0, (int)ps->x1, (int)ps->y1);

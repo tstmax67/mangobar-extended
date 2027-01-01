@@ -33,7 +33,10 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
       popup_pointer = true;
       pointer_on_sub = false;
       popup.outside_since = 0;
-      update_menu_hover(pointer_y);
+      if (popup.icons) // the icon grid is hit-tested by x and y
+        update_icon_hover(pointer_x, pointer_y);
+      else
+        update_menu_hover(pointer_y);
     } else if (popup.sub_open && surface == popup.sub_surface) {
       popup_pointer = true;
       pointer_on_sub = true;
@@ -88,6 +91,12 @@ static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
     popup.outside_since = now_ms();
     popup_pointer = false;
     pointer_on_sub = false;
+    // No more motion events will come: drop "#tray-popup-item:hover" now
+    if (popup.icons && surface == popup.surface && popup.hover >= 0) {
+      popup.hover = -1;
+      if (popup.configured)
+        draw_menu_popup();
+    }
   }
   // Scrolling state only makes sense while the pointer is on the bar. Drop
   // any unconsumed distance so re-entering cannot fire stale scroll actions.

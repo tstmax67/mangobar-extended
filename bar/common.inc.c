@@ -200,6 +200,43 @@ static void cairo_rounded_rect(cairo_t *cr, double x, double y, double w,
   cairo_close_path(cr);
 }
 
+// Path of the area inside a box's border (CSS padding box), where its children
+// may draw. Returns false when the border leaves no room.
+static bool inner_box_path(cairo_t *cr, double x, double y, double w, double h,
+                           double rad, const double bw[4]) {
+  double iw = w - bw[3] - bw[1], ih = h - bw[0] - bw[2], mx = 0;
+  for (int i = 0; i < 4; i++)
+    if (bw[i] > mx)
+      mx = bw[i];
+  if (iw <= 0 || ih <= 0) {
+    cairo_new_path(cr);
+    return false;
+  }
+  cairo_rounded_rect(cr, x + bw[3], y + bw[0], iw, ih, rad - mx);
+  return true;
+}
+
+// Everything drawn on `cr` afterwards stays inside the box (overflow: hidden).
+static void clip_inside_box(cairo_t *cr, double x, double y, double w,
+                            double h, double rad, const double bw[4]) {
+  inner_box_path(cr, x, y, w, h, rad, bw); // an empty path clips everything
+  cairo_clip(cr);
+}
+
+// Composite a pixman layer at device position x,y through the clip of `cr`.
+static void paint_layer(cairo_t *cr, pixman_image_t *layer, int x, int y) {
+  cairo_surface_t *ls = cairo_image_surface_create_for_data(
+      (unsigned char *)pixman_image_get_data(layer), CAIRO_FORMAT_ARGB32,
+      pixman_image_get_width(layer), pixman_image_get_height(layer),
+      pixman_image_get_stride(layer));
+  cairo_save(cr);
+  cairo_identity_matrix(cr);
+  cairo_set_source_surface(cr, ls, x, y);
+  cairo_paint(cr);
+  cairo_restore(cr);
+  cairo_surface_destroy(ls);
+}
+
 // Draw a per-side border inside the box x,y,w,h (border-box: the box size does
 // not change). bw = top,right,bottom,left widths; col = r,g,b,a per side.
 // Sides meet on diagonals like CSS; rad is the outer corner radius.

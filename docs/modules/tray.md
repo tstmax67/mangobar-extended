@@ -147,12 +147,13 @@ The popup is styled with `#tray-popup`, like `#tooltip`.
 
 ### Popup icons
 
-Each icon in the popup sits in a square cell, styled with `#tray-popup-item`
-(and `#tray-popup-item:hover` for the cell under the pointer). Only these three
+Each icon in the popup sits in a cell, styled with `#tray-popup-item`
+(and `#tray-popup-item:hover` for the cell under the pointer). These
 properties are used:
 
 | Property | Description |
 | --- | --- |
+| `padding` | Space around the icon, `vertical horizontal` or per side (default 6px). Read from the normal state only |
 | `background` | Cell color (alpha works; none by default) |
 | `border`, `border-color`, `border-width`, per-side variants | Border (none by default) |
 | `border-radius` | Corner radius (`-1` = pill); default `0` |

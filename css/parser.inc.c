@@ -1,6 +1,19 @@
-// True while parsing a #tooltip rule: only then padding-top/bottom apply and
+// True while parsing a #tooltip, #tray-popup, #panel or menu rule: only then padding-top/bottom apply and
 // `padding` follows CSS (1-4 values).
 static bool s_decl_tooltip = false;
+
+// True when the selector list names the context menu box itself (`menu` /
+// `#menu`), not `menuitem` or a module such as `#custom-menu`.
+static bool selector_has_menu_box(const char *sel) {
+  for (const char *p = sel; (p = strstr(p, "menu")) != NULL; p += 4) {
+    bool head = p == sel || (!isalnum((unsigned char)p[-1]) && p[-1] != '-' &&
+                             p[-1] != '_');
+    bool tail = !isalnum((unsigned char)p[4]) && p[4] != '-' && p[4] != '_';
+    if (head && tail)
+      return true;
+  }
+  return false;
+}
 
 // Parse up to 4 whitespace-separated integers; returns the count (>= 1).
 static int parse_int_list(const char *s, int v[4]) {
@@ -636,7 +649,8 @@ static int style_parse_internal(StyleSheet *ss, const char *buf,
     bool is_tooltip_rule = strstr(selector, "#tooltip") != NULL;
     // #tray-popup shares the tooltip box model (vertical padding / margin)
     s_decl_tooltip = is_tooltip_rule || strstr(selector, "#tray-popup") != NULL ||
-                     strstr(selector, "#panel") != NULL;
+                     strstr(selector, "#panel") != NULL ||
+                     selector_has_menu_box(selector);
     s_font_weight_global = selector_targets_whole_bar(selector);
     bool is_bar_rule = selector_is_bar(selector);
 

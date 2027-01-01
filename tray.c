@@ -463,8 +463,11 @@ static char *find_icon(MangobarTray *tray, const char *name,
                        const char *extra, int target) {
   if (!name || !*name)
     return NULL;
+  // Apps with their own IconThemePath rewrite it and add files while running,
+  // and the same name can mean another file there: never cache those.
+  bool cacheable = !(extra && *extra);
   // Return cached result
-  for (int i = 0; i < icon_cache_count; i++) {
+  for (int i = 0; cacheable && i < icon_cache_count; i++) {
     if (strcmp(icon_cache[i].name, name) == 0)
       return icon_cache[i].found ? strdup(icon_cache[i].path) : NULL;
   }
@@ -472,7 +475,7 @@ static char *find_icon(MangobarTray *tray, const char *name,
   if (name[0] == '/') {
     struct stat st;
     if (stat(name, &st) == 0 && S_ISREG(st.st_mode)) {
-      if (icon_cache_count < ICON_CACHE_MAX) {
+      if (cacheable && icon_cache_count < ICON_CACHE_MAX) {
         IconCacheEntry *c = &icon_cache[icon_cache_count++];
         snprintf(c->name, sizeof(c->name), "%s", name);
         snprintf(c->path, sizeof(c->path), "%s", name);
@@ -562,7 +565,7 @@ static char *find_icon(MangobarTray *tray, const char *name,
   }
   if (count == 0) {
     // Cache misses too
-    if (icon_cache_count < ICON_CACHE_MAX) {
+    if (cacheable && icon_cache_count < ICON_CACHE_MAX) {
       IconCacheEntry *c = &icon_cache[icon_cache_count++];
       snprintf(c->name, sizeof(c->name), "%s", name);
       c->path[0] = '\0';
@@ -574,7 +577,7 @@ static char *find_icon(MangobarTray *tray, const char *name,
   for (int i = 1; i < count; i++)
     if (cands[i].score > cands[best].score)
       best = i;
-  if (icon_cache_count < ICON_CACHE_MAX) {
+  if (cacheable && icon_cache_count < ICON_CACHE_MAX) {
     IconCacheEntry *c = &icon_cache[icon_cache_count++];
     snprintf(c->name, sizeof(c->name), "%s", name);
     size_t len = strlen(cands[best].path);
@@ -855,6 +858,15 @@ static int handle_new_icon(sd_bus_message *msg, void *data,
   return 0;
 }
 
+// libappindicator sends this when app_indicator_set_icon_theme_path() is used
+static int handle_new_icon_theme_path(sd_bus_message *msg, void *data,
+                                      sd_bus_error *error) {
+  MangobarTrayItem *sni = data;
+  // the reply reloads the icon from the new folder
+  sni_get_property_async(sni, "IconThemePath", "s", &sni->icon_theme_path);
+  return 0;
+}
+
 static int handle_new_attention_icon(sd_bus_message *msg, void *data,
                                      sd_bus_error *error) {
   MangobarTrayItem *sni = data;
@@ -929,6 +941,7 @@ static MangobarTrayItem *create_sni(char *id, MangobarTray *tray) {
   sni_get_property_async(sni, "Menu", "o", &sni->menu);
 
   sni_match_signal_async(sni, "NewIcon", handle_new_icon);
+  sni_match_signal_async(sni, "NewIconThemePath", handle_new_icon_theme_path);
   sni_match_signal_async(sni, "NewAttentionIcon", handle_new_attention_icon);
   sni_match_signal_async(sni, "NewStatus", handle_new_status);
   if (sni->service && !strchr(sni->service, '\'')) {

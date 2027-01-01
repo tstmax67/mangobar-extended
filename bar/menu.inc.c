@@ -3,7 +3,7 @@
 #define MENU_PAD_V 4  // default vertical tooltip padding
 #define MENU_BOX_PAD 6 // default #menu padding (also the row highlight inset)
 #define MENU_ITEM_PAD 8 // row content inset inside the highlight
-#define MENU_SEP_H 11 // height of a separator row
+#define MENU_SEP_H 1 // a separator row is just its line
 
 typedef struct {
   MangobarMenu *menu;
@@ -47,7 +47,8 @@ typedef struct {
   // Tray icon grid popup (menu == NULL)
   bool icons;
   Bar *bar;
-  int cols, cell, isz, top_y;
+  int cols, cell, cell_h, ipad_l, ipad_t, isz, top_y;
+  // cell x cell_h: an icon plus "#tray-popup-item" padding
   int nitems; // icons the grid was sized for when it opened
   int gap, ox, oy; // icon gap; content origin inside the box (border+padding)
 } MenuPopup;
@@ -384,6 +385,20 @@ static void menu_draw_text(cairo_t *cr, const char *text, double x, double y,
   g_object_unref(layout);
 }
 
+// A menu row's label, centred vertically in the row starting at `row_y`
+static void menu_draw_row_text(cairo_t *cr, const char *text, double x,
+                               double row_y, double r, double g, double b) {
+  PangoLayout *layout = tracked_layout(cr);
+  PangoFontDescription *fd = build_menu_font();
+  pango_layout_set_font_description(layout, fd);
+  pango_font_description_free(fd);
+  pango_layout_set_text(layout, text, -1);
+  int w, h;
+  pango_layout_get_pixel_size(layout, &w, &h);
+  g_object_unref(layout);
+  menu_draw_text(cr, text, x, row_y + (popup.item_h - h) / 2.0, r, g, b);
+}
+
 static int pango_text_width(const char *text);
 
 // Checked items (checkbox or radio) get a tick in a leading column; unchecked
@@ -646,6 +661,7 @@ static void menu_draw_frame(cairo_t *cr, double w, double h) {
     if (!(st->border_c_set & (1u << i)) && !st->border_color_set)
       bc[i][0] = bc[i][1] = bc[i][2] = 1, bc[i][3] = 0.14;
   draw_box_border(cr, 0, 0, w, h, rad, bw, bc);
+  clip_inside_box(cr, 0, 0, w, h, rad, bw); // rows stay inside the menu
 }
 
 // The highlight / background behind one row of a menu `w` wide.
@@ -698,10 +714,12 @@ static void draw_tray_popup(void) {
   cairo_set_source_rgba(cr, bg_r, bg_g, bg_b, bg_a);
   cairo_fill(cr);
   draw_box_border(cr, 0, 0, w, h, rad, bw, bc);
+  clip_inside_box(cr, 0, 0, w, h, rad, bw); // items and icons stay inside
 
   int n = 0;
   MangobarTrayItem **items = tray_items(TRAY_IN_POPUP, &n);
   int pitch = popup.cell + popup.gap;
+  int pitch_y = popup.cell_h + popup.gap;
   // The cell behind each icon: "#tray-popup-item" (background, border,
   // border-radius; square and unpainted by default). The hovered one also takes
   // "#tray-popup-item:hover", laid over the normal rules: no built-in highlight.
@@ -711,39 +729,44 @@ static void draw_tray_popup(void) {
     bool hov = i == popup.hover;
     const Style *is = hov ? &item_h : &item_n;
     double cx = popup.ox + (i % popup.cols) * pitch;
-    double cy = popup.oy + (i / popup.cols) * pitch;
+    double cy = popup.oy + (i / popup.cols) * pitch_y;
     double crad = 0;
     if (is->radius_set)
-      crad = is->radius < 0 ? popup.cell / 2.0 : is->radius; // -1 = pill
-    if (crad > popup.cell / 2.0)
-      crad = popup.cell / 2.0;
+      crad = is->radius < 0 ? popup.cell_h / 2.0 : is->radius; // -1 = pill
+    double rmax = (popup.cell < popup.cell_h ? popup.cell : popup.cell_h) / 2.0;
+    if (crad > rmax)
+      crad = rmax;
     double fr = 0, fg = 0, fb = 0, fa = 0;
     if (is->background_set) {
       argb_to_rgb(is->background, &fr, &fg, &fb);
       fa = argb_alpha(is->background);
     }
     if (fa > 0) {
-      cairo_rounded_rect(cr, cx, cy, popup.cell, popup.cell, crad);
+      cairo_rounded_rect(cr, cx, cy, popup.cell, popup.cell_h, crad);
       cairo_set_source_rgba(cr, fr, fg, fb, fa);
       cairo_fill(cr);
     }
     double ibw[4], ibc[4][4]; // no border unless set
     style_border_values(is, 0, ibw, ibc);
-    draw_box_border(cr, cx, cy, popup.cell, popup.cell, crad, ibw, ibc);
+    draw_box_border(cr, cx, cy, popup.cell, popup.cell_h, crad, ibw, ibc);
   }
-  cairo_surface_flush(cs);
   pixman_image_t *img = pixman_image_create_bits(
-      PIXMAN_a8r8g8b8, popup.buf_width, popup.buf_height, (uint32_t *)data,
-      popup.stride);
+      PIXMAN_a8r8g8b8, popup.buf_width, popup.buf_height, NULL, popup.stride);
   if (img) {
     uint32_t saved = g_draw_scale;
     g_draw_scale = (uint32_t)popup.scale;
-    int pad = (popup.cell - popup.isz) / 2;
+    // The popup buffer starts at 0,0: drop the last bar raster's origin, or
+    // the icons are drawn outside the buffer.
+    int32_t ras_x = g_ras_x, ras_y = g_ras_y;
+    g_ras_x = g_ras_y = 0;
     for (int i = 0; i < n; i++)
       draw_tray_icon(img, tray_item_icon(items[i]), popup.isz,
-                     popup.ox + (i % popup.cols) * pitch + pad,
-                     popup.oy + (i / popup.cols) * pitch + pad);
+                     popup.ox + (i % popup.cols) * pitch + popup.ipad_l,
+                     popup.oy + (i / popup.cols) * pitch_y + popup.ipad_t);
     g_draw_scale = saved;
+    g_ras_x = ras_x;
+    g_ras_y = ras_y;
+    paint_layer(cr, img, 0, 0);
     pixman_image_unref(img);
   }
   cairo_destroy(cr);
@@ -789,7 +812,7 @@ static void draw_menu_popup(void) {
   if (in_sub) {
     bool hov = popup.hover == 0;
     menu_draw_row_bg(cr, popup.width, y, hov);
-    menu_draw_text(cr, "← 返回", mbox.l + MENU_ITEM_PAD, y + 2, hov ? hov_r : it_r,
+    menu_draw_row_text(cr, "← 返回", mbox.l + MENU_ITEM_PAD, y, hov ? hov_r : it_r,
                    hov ? hov_g : it_g, hov ? hov_b : it_b);
     y += popup.item_h;
   }
@@ -815,7 +838,7 @@ static void draw_menu_popup(void) {
     int ig = hi ? menu_indicator_col() : 0;
     double tx = mbox.l + MENU_ITEM_PAD + ig;
     menu_draw_indicator(cr, n, mbox.l + MENU_ITEM_PAD, y, lr, lg, lb);
-    menu_draw_text(cr, label, tx, y + 2, lr, lg, lb);
+    menu_draw_row_text(cr, label, tx, y, lr, lg, lb);
     if (n->child_count > 0)
       menu_draw_chevron(cr, popup.width, y, it_r, it_g, it_b);
     y += popup.item_h;
@@ -989,7 +1012,7 @@ static void draw_submenu(void) {
     int ig = hi ? menu_indicator_col() : 0;
     double tx = mbox.l + MENU_ITEM_PAD + ig;
     menu_draw_indicator(cr, n, mbox.l + MENU_ITEM_PAD, y, lr, lg, lb);
-    menu_draw_text(cr, label, tx, y + 2, lr, lg, lb);
+    menu_draw_row_text(cr, label, tx, y, lr, lg, lb);
     y += popup.item_h;
   }
 
@@ -1261,12 +1284,19 @@ static void tray_popup_toggle(Bar *bar, double x) {
   popup.bar = bar;
   popup.nitems = n;
   popup.isz = g_cfg.tray_icon_size > 0 ? g_cfg.tray_icon_size : 20;
-  popup.cell = popup.isz + 12;
+  // Cell geometry comes from the normal state only, so hovering never resizes
+  Style item = tray_popup_item_style(false);
+  popup.ipad_l = item.padding_left_set ? item.padding_left : 6;
+  popup.ipad_t = item.padding_top_set ? item.padding_top : 6;
+  popup.cell = popup.isz + popup.ipad_l +
+               (item.padding_right_set ? item.padding_right : 6);
+  popup.cell_h = popup.isz + popup.ipad_t +
+                 (item.padding_bottom_set ? item.padding_bottom : 6);
   popup.gap = st.gap_set && st.gap > 0 ? st.gap : 0;
   // An empty popup (no icons) is one blank cell, so the box still shows
   popup.cols = n < 1 ? 1 : n < 6 ? n : 6;
   int rows = n < 1 ? 1 : (n + popup.cols - 1) / popup.cols;
-  int pitch = popup.cell + popup.gap;
+  int pitch_y = popup.cell_h + popup.gap;
   int pl = st.padding_left_set ? st.padding_left : TRAY_POPUP_PAD;
   int pr = st.padding_right_set ? st.padding_right : TRAY_POPUP_PAD;
   int pt = st.padding_top_set ? st.padding_top : TRAY_POPUP_PAD;
@@ -1287,7 +1317,7 @@ static void tray_popup_toggle(Bar *bar, double x) {
   }
   if (extra < 0)
     extra = 0;
-  int h = (rows - 1) * pitch + popup.cell + pt + pb + bt + bb;
+  int h = (rows - 1) * pitch_y + popup.cell_h + pt + pb + bt + bb;
   popup.ox = bl + pl + extra / 2;
   popup.oy = bt + pt;
   int mt = st.margin_top_set ? st.margin_top : TRAY_POPUP_GAP;
@@ -1349,9 +1379,10 @@ static int icon_cell_at(double x, double y) {
   if (x < 0 || y < 0)
     return -1;
   int pitch = popup.cell + popup.gap;
+  int pitch_y = popup.cell_h + popup.gap;
   int c = (int)x / pitch, r = (int)y / pitch;
   if (c >= popup.cols || (int)x - c * pitch >= popup.cell ||
-      (int)y - r * pitch >= popup.cell)
+      (int)y - r * pitch_y >= popup.cell_h)
     return -1;
   int i = r * popup.cols + c;
   return i < n ? i : -1;
@@ -1384,7 +1415,8 @@ static void icon_activate(double x, double y, uint32_t button) {
   int pitch = popup.cell + popup.gap;
   int cx = popup.margin_left + popup.ox + (i % popup.cols) * pitch +
            popup.cell / 2;
-  int cy = popup.top_y + popup.oy + (i / popup.cols) * pitch + popup.cell / 2;
+  int cy = popup.top_y + popup.oy +
+           (i / popup.cols) * (popup.cell_h + popup.gap) + popup.cell_h / 2;
   menu_close();
   if (button == BTN_RIGHT)
     menu_open(bar, item, cx, cy);

@@ -149,6 +149,7 @@
 }
 #tray-popup-item {
     background-color: #303030;
+    padding: 6px;
 }
 
 /* Context menus (tray items): dark GTK look; text, radius and padding come

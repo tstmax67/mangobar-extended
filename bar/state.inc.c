@@ -86,7 +86,7 @@ static void dirty_add(DirtyList *d, int x0, int y0, int x1, int y1) {
 
 typedef struct {
   char ident[80];
-  char key[160];
+  char key[256];
   uint32_t x0, y0, x1, y1;
   pixman_image_t *raster;
 } BarSlot;
