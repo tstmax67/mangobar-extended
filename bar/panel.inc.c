@@ -73,9 +73,9 @@ static struct {
   bool open, configured, radio, loaded;
   bool layouts; // @panel:layout instead of @panel:wifi
   bool autoscan; // just opened: scan if the first list has nothing to offer
-  struct wl_surface *surf, *grab;
-  struct zwlr_layer_surface_v1 *layer, *grab_layer;
-  struct wl_buffer *grab_buf;
+  struct wl_surface *surf;
+  struct xdg_surface *xdg_surface;
+  struct xdg_popup *xdg_popup;
   struct wl_output *output;
   struct wl_keyboard *keyboard;
   struct xkb_context *xkb;
@@ -86,7 +86,7 @@ static struct {
   int w, pad_l, pad_t, pad_b, view_h;
   int tab_extra, hit_dy; // #panel-tab spacing; shifts what is below the tabs
   bool pad_b_set;
-  int focus; // pointer: 0 elsewhere, 1 panel, 2 outside-click layer
+  int focus; // pointer: 0 elsewhere, 1 panel
   int tab, hover, expanded; // expanded: 0, HIT_ACTIVE or HIT_AP + i
   double px, py;
   char expanded_key[160], search[64];
@@ -2490,12 +2490,9 @@ static void panel_close(void) {
   xkb_state_unref(panel.state);
   xkb_keymap_unref(panel.keymap);
   xkb_context_unref(panel.xkb);
-  zwlr_layer_surface_v1_destroy(panel.layer);
+  xdg_popup_destroy(panel.xdg_popup);
+  xdg_surface_destroy(panel.xdg_surface);
   wl_surface_destroy(panel.surf);
-  zwlr_layer_surface_v1_destroy(panel.grab_layer);
-  wl_surface_destroy(panel.grab);
-  if (panel.grab_buf)
-    wl_buffer_destroy(panel.grab_buf);
   if (panel.fd >= 0)
     close(panel.fd);
   if (panel.cfd >= 0)
@@ -2531,31 +2528,21 @@ static void panel_close(void) {
   panel.sfd = sfd;
 }
 
-static void panel_configure(void *data, struct zwlr_layer_surface_v1 *s,
-                            uint32_t serial, uint32_t w, uint32_t h) {
-  zwlr_layer_surface_v1_ack_configure(s, serial);
+static void panel_configure(void *data, struct xdg_surface *s,
+                            uint32_t serial) {
+  xdg_surface_ack_configure(s, serial);
   panel.configured = true;
   panel_draw();
 }
-static void panel_grab_configure(void *data, struct zwlr_layer_surface_v1 *s,
-                                 uint32_t serial, uint32_t w, uint32_t h) {
-  zwlr_layer_surface_v1_ack_configure(s, serial);
-  uint32_t stride, size;
-  if (panel.grab_buf)
-    wl_buffer_destroy(panel.grab_buf);
-  panel.grab_buf = create_transparent_buffer(w * panel.scale, h * panel.scale, &stride, &size);
-  if (panel.grab_buf) {
-    wl_surface_attach(panel.grab, panel.grab_buf, 0, 0);
-    wl_surface_commit(panel.grab);
-  }
-}
-static void panel_closed(void *data, struct zwlr_layer_surface_v1 *s) {
+static void panel_popup_configure(void *data, struct xdg_popup *p, int32_t x,
+                                  int32_t y, int32_t w, int32_t h) {}
+static void panel_done(void *data, struct xdg_popup *p) {
   panel_close();
 }
-static const struct zwlr_layer_surface_v1_listener panel_listener = {
-    .configure = panel_configure, .closed = panel_closed};
-static const struct zwlr_layer_surface_v1_listener panel_grab_listener = {
-    .configure = panel_grab_configure, .closed = panel_closed};
+static const struct xdg_surface_listener panel_surface_listener = {
+    .configure = panel_configure};
+static const struct xdg_popup_listener panel_popup_listener = {
+    .configure = panel_popup_configure, .popup_done = panel_done};
 
 // ----- keyboard (search box) -----
 static void panel_kb_keymap(void *d, struct wl_keyboard *kb, uint32_t format,
@@ -2687,28 +2674,18 @@ static void panel_toggle(Bar *bar, const char *name) {
   panel.view_h = panel.height - (panel.pad_t - 10) - (panel.pad_b - 10) -
                  (panel.pad_b_set ? 10 : 0);
 
-  // Outside-click layer first so the panel stacks above it
-  panel.grab = wl_compositor_create_surface(compositor);
-  wl_surface_set_buffer_scale(panel.grab, panel.scale);
-  panel.grab_layer = zwlr_layer_shell_v1_get_layer_surface(
-      layer_shell, panel.grab, bar->wl_output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "mangobar-panel-grab");
-  zwlr_layer_surface_v1_add_listener(panel.grab_layer, &panel_grab_listener, NULL);
-  zwlr_layer_surface_v1_set_anchor(panel.grab_layer, 15); // all edges
-  wl_surface_commit(panel.grab);
-
+  // xdg_popup of the bar: the grab handles outside clicks and keyboard focus
+  struct xdg_positioner *pos =
+      menu_positioner(ml, top, (uint32_t)panel.w, (uint32_t)panel.height);
   panel.surf = wl_compositor_create_surface(compositor);
   wl_surface_set_buffer_scale(panel.surf, panel.scale);
-  panel.layer = zwlr_layer_shell_v1_get_layer_surface(
-      layer_shell, panel.surf, bar->wl_output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "mangobar-panel");
-  zwlr_layer_surface_v1_add_listener(panel.layer, &panel_listener, NULL);
-  zwlr_layer_surface_v1_set_anchor(panel.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
-                                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
-  zwlr_layer_surface_v1_set_margin(panel.layer, top, 0, 0, ml);
-  zwlr_layer_surface_v1_set_size(panel.layer, panel.w, (uint32_t)panel.height);
-  zwlr_layer_surface_v1_set_exclusive_zone(panel.layer, -1);
-  // on_demand needs layer-shell v4; older compositors only get exclusive
-  zwlr_layer_surface_v1_set_keyboard_interactivity(
-      panel.layer, zwlr_layer_shell_v1_get_version(layer_shell) >= 4 ? 2 : 1);
+  panel.xdg_surface = xdg_wm_base_get_xdg_surface(xdg_wm_base, panel.surf);
+  xdg_surface_add_listener(panel.xdg_surface, &panel_surface_listener, NULL);
+  panel.xdg_popup = xdg_surface_get_popup(panel.xdg_surface, NULL, pos);
+  xdg_popup_add_listener(panel.xdg_popup, &panel_popup_listener, NULL);
+  zwlr_layer_surface_v1_get_popup(bar->layer_surface, panel.xdg_popup);
+  xdg_popup_grab(panel.xdg_popup, seat, popup_serial);
+  xdg_positioner_destroy(pos);
   wl_surface_commit(panel.surf);
 
   panel.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
@@ -2762,10 +2739,6 @@ static void panel_expand(int id) {
 }
 
 static void panel_click(uint32_t button) {
-  if (panel.focus == 2) {
-    panel_close();
-    return;
-  }
   if (button != BTN_LEFT)
     return;
   int id = panel_hit_at(panel.px, panel.py);

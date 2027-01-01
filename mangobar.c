@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
   struct wl_registry *registry = wl_display_get_registry(display);
   wl_registry_add_listener(registry, &registry_listener, NULL);
   wl_display_roundtrip(display);
-  if (!compositor || !shm || !layer_shell || !output_manager)
+  if (!compositor || !shm || !xdg_wm_base || !layer_shell || !output_manager)
     return 1;
 
   if (!cursor_shape_manager) {

@@ -19,8 +19,8 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
                              wl_fixed_t surface_x, wl_fixed_t surface_y) {
   pointer_x = wl_fixed_to_double(surface_x);
   pointer_y = wl_fixed_to_double(surface_y);
-  if (panel.open && (surface == panel.surf || surface == panel.grab)) {
-    panel.focus = surface == panel.surf ? 1 : 2;
+  if (panel.open && surface == panel.surf) {
+    panel.focus = 1;
     pointer_bar = NULL;
     if (cursor_shape_device)
       wp_cursor_shape_device_v1_set_shape(
@@ -42,18 +42,6 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
       pointer_on_sub = true;
       popup.outside_since = 0;
       update_submenu_hover(pointer_y);
-    } else if (popup.grab_surface && surface == popup.grab_surface) {
-      // Grab layer: keep the menu open; button handler closes it
-      popup_pointer = false;
-      pointer_on_sub = false;
-      popup.outside_since = 0;
-      // Grab coords match the bar (same output origin) for tray hit-testing
-      Bar *gb;
-      wl_list_for_each(gb, &bar_list, link)
-          if (gb->wl_output == popup.output) {
-            pointer_bar = gb;
-            break;
-          }
     } else {
       // Moving to the bar keeps it open; other windows count as outside
       bool is_bar = false;
@@ -193,6 +181,7 @@ static void wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
                               uint32_t state) {
   if (state != WL_POINTER_BUTTON_STATE_PRESSED)
     return;
+  popup_serial = serial;
   tooltip_hide();
   // A click brings the normal text back (and shows what it toggled)
   if (pointer_bar)
@@ -358,8 +347,6 @@ static TouchTarget touch_target_at(struct wl_surface *surface, Bar **bar) {
       return TOUCH_TARGET_MENU;
     if (popup.sub_open && surface == popup.sub_surface)
       return TOUCH_TARGET_SUBMENU;
-    if (surface == popup.grab_surface)
-      return TOUCH_TARGET_GRAB;
   }
   *bar = bar_for_surface(surface);
   return *bar ? TOUCH_TARGET_BAR : TOUCH_TARGET_NONE;
@@ -392,10 +379,6 @@ static void touch_activate_tap(void) {
         menu_activate_submenu_row(popup.sub_hover);
     }
     break;
-  case TOUCH_TARGET_GRAB:
-    if (popup.open)
-      menu_close();
-    break;
   case TOUCH_TARGET_NONE:
     break;
   }
@@ -412,8 +395,8 @@ static void wl_touch_down(void *data, struct wl_touch *wl_touch,
   }
   double x = wl_fixed_to_double(surface_x);
   double y = wl_fixed_to_double(surface_y);
-  if (panel.open && (surface == panel.surf || surface == panel.grab)) {
-    panel.focus = surface == panel.surf ? 1 : 2;
+  if (panel.open && surface == panel.surf) {
+    panel.focus = 1;
     panel.px = x;
     panel.py = y;
     clip_serial = serial;
@@ -423,6 +406,7 @@ static void wl_touch_down(void *data, struct wl_touch *wl_touch,
   }
   Bar *bar = NULL;
   TouchTarget target = touch_target_at(surface, &bar);
+  popup_serial = serial;
   touch_state.active = true;
   touch_state.id = id;
   touch_state.surface = surface;

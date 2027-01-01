@@ -112,34 +112,6 @@ static void shm_cache_trim(uint64_t now) {
       shm_slot_free(&shm_slots[i]);
 }
 
-// Create a fully transparent wl_buffer (for the grab layer)
-static struct wl_buffer *create_transparent_buffer(uint32_t w, uint32_t h,
-                                                   uint32_t *stride_out,
-                                                   uint32_t *bufsize_out) {
-  uint32_t stride = w * 4;
-  uint32_t bufsize = stride * h;
-  int fd = allocate_shm_file(bufsize);
-  if (fd < 0)
-    return NULL;
-  uint8_t *data = mmap(NULL, bufsize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  if (data == MAP_FAILED) {
-    close(fd);
-    return NULL;
-  }
-  memset(data, 0, bufsize);
-  munmap(data, bufsize);
-  struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, bufsize);
-  struct wl_buffer *buf = wl_shm_pool_create_buffer(
-      pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
-  wl_shm_pool_destroy(pool);
-  close(fd);
-  if (stride_out)
-    *stride_out = stride;
-  if (bufsize_out)
-    *bufsize_out = bufsize;
-  return buf;
-}
-
 // ========== Text drawing ==========
 // The bar has its own Pango font map: the default one, used by the menu and
 // tooltip, is dropped when idle, which the always-visible bar must not be.

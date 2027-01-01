@@ -209,6 +209,8 @@ typedef struct Bar {
 static struct wl_display *display;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
+static struct xdg_wm_base *xdg_wm_base;
+static uint32_t popup_serial; // last press/touch, for xdg_popup_grab
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct zxdg_output_manager_v1 *output_manager;
 static struct wl_list bar_list;
@@ -337,7 +339,6 @@ typedef enum {
   TOUCH_TARGET_BAR,
   TOUCH_TARGET_MENU,
   TOUCH_TARGET_SUBMENU,
-  TOUCH_TARGET_GRAB,
 } TouchTarget;
 
 typedef struct {

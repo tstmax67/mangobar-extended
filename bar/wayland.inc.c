@@ -217,6 +217,15 @@ static const struct wl_seat_listener seat_listener = {
     .name = seat_name,
 };
 
+static void xdg_wm_base_ping(void *data, struct xdg_wm_base *base,
+                             uint32_t serial) {
+  xdg_wm_base_pong(base, serial);
+}
+
+static const struct xdg_wm_base_listener xdg_wm_base_listener = {
+    .ping = xdg_wm_base_ping,
+};
+
 static void registry_global(void *data, struct wl_registry *registry,
                             uint32_t name, const char *interface,
                             uint32_t version) {
@@ -224,7 +233,10 @@ static void registry_global(void *data, struct wl_registry *registry,
     compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
   else if (strcmp(interface, wl_shm_interface.name) == 0)
     shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
-  else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
+  else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
+    xdg_wm_base = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+    xdg_wm_base_add_listener(xdg_wm_base, &xdg_wm_base_listener, NULL);
+  } else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
     layer_shell =
         wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface,
                          version < 4 ? version : 4);
